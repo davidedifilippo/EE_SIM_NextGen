@@ -14,7 +14,7 @@ import { ArduinoUno, LED_PIN, PIN_MAX_CURRENT, PinMode, SUPPLY_MAX_CURRENT, UNO_
 import { CONTACT_CLOSED, CONTACT_OPEN } from './switches';
 import { CURRENT_SOURCE_LEAK, OPAMP_GAIN, TRANSFORMER_WINDING_RESISTANCE } from '../netlist/generate';
 import { FUSE_MELT, FUSE_RESISTANCE, FUSE_RMS_TAU, FuseStatus, nextHeat } from './fuse';
-import { BatteryStatus, nextCharge, packResistance, packVoltage } from './lithium';
+import { BatteryStatus, bmsCheck, CutCause, nextCharge, packResistance, packVoltage } from './lithium';
 
 /** Same default as SPICE: minimum conductance across a junction. */
 const GMIN = 1e-12;
@@ -43,6 +43,8 @@ const OPTO_KNEE_STEP = 0.1;
 
 /** A failed step is retried at half the size, up to this many times. */
 const MAX_HALVINGS = 8;
+/** Why a BMS opened its pack, in the order of the codes kept for it. */
+const CUT_CAUSES: CutCause[] = ['empty', 'overcurrent', 'undervoltage'];
 /** Below this the voltage of an inductance swinging from step to step is only the noise of Newton. */
 const RINGING_FLOOR = 1e-3;
 /** A turn of the voltage of an inductance this many times its change at the step before: not a smooth signal. */
@@ -252,8 +254,13 @@ export class RealtimeEngine {
   private readonly stepReadings: Float64Array;
   /** For each lithium pack, its charge from 0 to 1, whether its protection has opened it, and the charging it is. */
   private readonly batteryCharge: Float64Array;
+  /** 0 while it gives, else why its BMS opened it: an index of CUT_CAUSES, plus one. */
   private readonly batteryCut: Uint8Array;
   private readonly batteryRecharge: string[];
+  /** How long it has been over its current and under its voltage, for its BMS; and its resets. */
+  private readonly batteryOver: Float64Array;
+  private readonly batteryLow: Float64Array;
+  private readonly batteryReset: string[];
   /**
    * Seconds of simulation for each real second, as the animation runs: what a pack whose charge runs faster
    * than the circuit needs. 1 unless told, as in a test.
@@ -336,6 +343,9 @@ export class RealtimeEngine {
     this.batteryCharge = new Float64Array(devices.length).fill(1);
     this.batteryCut = new Uint8Array(devices.length);
     this.batteryRecharge = devices.map((d) => (d.kind === 'lithium' ? d.recharge : ''));
+    this.batteryOver = new Float64Array(devices.length);
+    this.batteryLow = new Float64Array(devices.length);
+    this.batteryReset = devices.map((d) => (d.kind === 'lithium' ? d.reset : ''));
     this.fuseHeat = new Float64Array(devices.length);
     this.fuseSquare = new Float64Array(devices.length);
     this.fuseBlown = new Uint8Array(devices.length);
@@ -1286,9 +1296,15 @@ export class RealtimeEngine {
     this.compiled.devices.forEach((d, i) => {
       if (d.kind !== 'lithium' || this.batteryCut[i]) return;
       // The current of the branch enters the positive pole: what the pack gives is the opposite
-      this.batteryCharge[i] = nextCharge(d.spec, this.batteryCharge[i], -this.x[d.branch], h, this.simPerReal);
-      if (this.batteryCharge[i] > 0) return;
-      this.batteryCut[i] = 1;
+      const delivered = -this.x[d.branch];
+      this.batteryCharge[i] = nextCharge(d.spec, this.batteryCharge[i], delivered, h, this.simPerReal);
+      // Its BMS watches the current and the voltage in the time of the circuit, not in that of the charge
+      const bms = bmsCheck(d.spec, delivered, this.voltage(d.a) - this.voltage(d.b), this.batteryOver[i], this.batteryLow[i], h);
+      this.batteryOver[i] = bms.overTime;
+      this.batteryLow[i] = bms.lowTime;
+      const cause: CutCause | null = this.batteryCharge[i] <= d.spec.floor ? 'empty' : bms.cut;
+      if (!cause) return;
+      this.batteryCut[i] = CUT_CAUSES.indexOf(cause) + 1;
       hasCut = true;
     });
     if (hasCut) this.stampedStep = null;
@@ -1301,8 +1317,9 @@ export class RealtimeEngine {
     if (d?.kind !== 'lithium') return null;
     const charge = this.batteryCharge[index];
     const delivered = -this.x[d.branch];
-    const isCut = this.batteryCut[index] === 1;
-    return { charge, isCut, autonomy: !isCut && delivered > 1e-6 ? (charge * d.spec.ampHours * 3600) / delivered : null };
+    const cause = this.batteryCut[index] ? CUT_CAUSES[this.batteryCut[index] - 1] : null;
+    const isCut = cause !== null;
+    return { charge, isCut, cause, autonomy: !isCut && delivered > 1e-6 ? (Math.max(0, charge - d.spec.floor) * d.spec.ampHours * 3600) / delivered : null };
   }
 
   /**
@@ -1508,6 +1525,8 @@ export class RealtimeEngine {
     this.stepReadings.fill(0);
     this.batteryCharge.fill(1);
     this.batteryCut.fill(0);
+    this.batteryOver.fill(0);
+    this.batteryLow.fill(0);
     this.fuseHeat.fill(0);
     this.fuseSquare.fill(0);
     this.fuseBlown.fill(0);
@@ -1599,6 +1618,14 @@ export class RealtimeEngine {
       if (d.kind !== 'lithium' || previous.batteryRecharge[i] !== d.recharge) return;
       this.batteryCharge[i] = previous.batteryCharge[i];
       this.batteryCut[i] = previous.batteryCut[i];
+      this.batteryOver[i] = previous.batteryOver[i];
+      this.batteryLow[i] = previous.batteryLow[i];
+      // A BMS reset closes it again, unless it is empty: that only a charge mends
+      if (previous.batteryReset[i] !== d.reset && CUT_CAUSES[this.batteryCut[i] - 1] !== 'empty') {
+        this.batteryCut[i] = 0;
+        this.batteryOver[i] = 0;
+        this.batteryLow[i] = 0;
+      }
     });
     this.simPerReal = previous.simPerReal;
     // A fuse goes on as it was, unless it was put back in: then it is a new one, cold

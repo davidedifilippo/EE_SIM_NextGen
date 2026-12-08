@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getDevice } from '../library/devices';
 import { Circuit } from '../model/types';
 import { LiveFrame, LiveLayout } from '../realtime/liveSimulation';
-import { BatteryStatus } from '../realtime/lithium';
+import { BatteryStatus, CutCause, specOf } from '../realtime/lithium';
 import { formatEngineering } from './chartMath';
 
 interface Props {
@@ -12,9 +12,10 @@ interface Props {
 }
 
 const REFRESH_MS = 100;
+const CUT_LABEL: Record<CutCause, string> = { empty: 'Batteria scarica', overcurrent: 'BMS: sovracorrente', undervoltage: 'BMS: sottotensione' };
 const HALO = { paintOrder: 'stroke', stroke: 'var(--sch-halo)', strokeWidth: 3, strokeLinejoin: 'round' } as const;
 
-/** Above each lithium pack, its charge and the voltage at its poles; once empty, that its protection has opened it. */
+/** Above each lithium pack, its charge and the voltage at its poles; once its protection has opened it, why. */
 export const BatteryView: React.FC<Props> = ({ circuit, layout, frameRef }) => {
   const rootRef = useRef<SVGGElement>(null);
   const packs = useMemo(() => {
@@ -24,6 +25,17 @@ export const BatteryView: React.FC<Props> = ({ circuit, layout, frameRef }) => {
       return el && getDevice(el.def)?.spice.kind === 'lithium' ? [{ el, index }] : [];
     });
   }, [circuit, layout]);
+  // Where each one is cut off as empty: red a little before it
+  const floors = useMemo(
+    () =>
+      new Map(
+        packs.map(({ el }) => {
+          const spice = getDevice(el.def)!.spice;
+          return [el.id, spice.kind === 'lithium' ? (specOf(spice, el.props)?.floor ?? 0) : 0];
+        }),
+      ),
+    [packs],
+  );
 
   useEffect(() => {
     const root = rootRef.current;
@@ -35,14 +47,14 @@ export const BatteryView: React.FC<Props> = ({ circuit, layout, frameRef }) => {
         const status = frame.batteries[index];
         const text = root.querySelector<SVGTextElement>(`[data-battery="${el.id}"]`);
         if (!text || !status) return;
-        text.textContent = status.isCut ? 'Batteria scarica' : `${Math.floor(status.charge * 100)}% · ${formatEngineering(Math.abs(frame.deviceVoltage[index]), 'V')}`;
-        text.setAttribute('fill', status.isCut || status.charge < 0.1 ? 'var(--sch-alert)' : 'var(--sch-ink)');
+        text.textContent = status.isCut ? CUT_LABEL[status.cause ?? 'empty'] : `${chargePercent(status.charge)}% · ${formatEngineering(Math.abs(frame.deviceVoltage[index]), 'V')}`;
+        text.setAttribute('fill', status.isCut || status.charge < floors.get(el.id)! + 0.1 ? 'var(--sch-alert)' : 'var(--sch-ink)');
       });
     };
     refresh();
     const timer = setInterval(refresh, REFRESH_MS);
     return () => clearInterval(timer);
-  }, [frameRef, packs, layout]);
+  }, [frameRef, packs, floors, layout]);
 
   return (
     <g ref={rootRef} pointerEvents="none" data-testid="battery-view">
@@ -78,6 +90,9 @@ export function useBatteryStatus(frameRef: React.MutableRefObject<LiveFrame | nu
   }, [frameRef, index]);
   return status;
 }
+
+/** The charge in whole percent, rounded down: 10% where the BMS cuts at a tenth, not 9% for the last bit of rounding. */
+export const chargePercent = (charge: number) => Math.floor(charge * 100 + 1e-6);
 
 /** A time of battery as a person reads it: 2 h 10 min, 4 min 30 s. */
 export function batteryTime(seconds: number): string {

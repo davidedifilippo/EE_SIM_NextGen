@@ -123,8 +123,16 @@ export function useWorkbench() {
     setTraces(scopeIds.has(probe.id) ? traces.filter((t) => t.id !== probe.id) : [...traces, { ...probe, slot: nextSlot(traces) }]);
 
   const signalPeriod = useMemo(() => fastestPeriod(flattenBlocks(resolved)), [resolved]);
-  const hasProgram = useMemo(() => circuit.elements.some((el) => getDevice(el.def)?.spice.kind === 'mcu'), [circuit]);
-  const speed = speedChoice === 'auto' ? automaticSpeed(signalPeriod, hasProgram) : speedChoice;
+  // A board counts real seconds; a BMS waits a real second before it opens: both run as on the bench
+  const isRealTime = useMemo(
+    () =>
+      circuit.elements.some((el) => {
+        const spice = getDevice(el.def)?.spice;
+        return spice?.kind === 'mcu' || (spice?.kind === 'lithium' && spice.chemistry === 'lifepo4');
+      }),
+    [circuit],
+  );
+  const speed = speedChoice === 'auto' ? automaticSpeed(signalPeriod, isRealTime) : speedChoice;
   const live = useLiveSimulation(resolved, liveRunning, speed, traces);
   const legendRef = useRef<LiveLegendHandle>(null);
   const { keptUpRef } = live;

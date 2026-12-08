@@ -23,7 +23,7 @@ import { MOTOR_LEAK, motorParamsOf } from '../realtime/motor';
 import { REGULATOR_GAIN, REGULATOR_LEAK, REGULATOR_STIFFNESS, regulatorParams } from '../realtime/regulator';
 import { passiveProblem, passiveValue } from './passive';
 import { FUSE_RESISTANCE } from '../realtime/fuse';
-import { lithiumSpec, packResistance, packVoltage } from '../realtime/lithium';
+import { packResistance, packVoltage, specOf } from '../realtime/lithium';
 
 export interface TranAnalysis {
   type: 'tran';
@@ -332,9 +332,9 @@ export function generateNetlist(drawn: Circuit, analysis: Analysis, kicked: Set<
       }
       case 'lithium': {
         // Full, as the animation starts it: the analysis does not follow it as it runs down
-        const spec = lithiumSpec(el.props[s.cellsProp], el.props[s.capacityProp], el.props[s.paceProp]);
+        const spec = specOf(s, el.props);
         const name = uniqueName('V', el.tag);
-        if (!spec) errors.push(`${el.tag}: celle o capacità non valide`);
+        if (!spec) errors.push(`${el.tag}: ${s.chemistry === 'lifepo4' ? 'tensione, capacità o profondità di scarica' : 'celle o capacità'} non valide`);
         else if (name) lines.push(`RI${name} ${node(s.pos)} xr${name} ${Number(packResistance(spec).toPrecision(6))}`, `${name} xr${name} ${node(s.neg)} DC ${Number(packVoltage(spec, 1).toPrecision(6))}`);
         break;
       }

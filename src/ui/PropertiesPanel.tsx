@@ -23,7 +23,9 @@ import { elementProbes, nodeWire, wireProbe } from './scopeTraces';
 import { SourceInspector } from './SourceInspector';
 import { RangeSlider, ValueSlider } from './ValueSlider';
 import { useFuseStatus } from './FuseView';
-import { batteryTime, useBatteryStatus } from './BatteryView';
+import { batteryTime, chargePercent, useBatteryStatus } from './BatteryView';
+import { followingValue, optionsOf } from '../library/propOptions';
+import { CutCause, LFP_CUT_VOLTS, LithiumSpec, nominalEnergy, nominalVoltage, packResistance, specOf } from '../realtime/lithium';
 import { formatEngineering } from './chartMath';
 import { parseSpiceValue } from '../netlist/values';
 import { shortedParts } from '../editor/shorted';
@@ -60,28 +62,58 @@ const Ratings: React.FC<{ name: string; card?: string }> = ({ name, card }) => {
   );
 };
 
-/** How much is left in a lithium pack, how long it lasts at this current, and the way to charge it again at once. */
-const BatteryNote: React.FC<{ frameRef: React.MutableRefObject<LiveFrame | null>; index: number; ampHours: number; onRecharge: () => void }> = ({ frameRef, index, ampHours, onRecharge }) => {
+/** What the BMS of a pack says when it opens it. */
+const CUT_TEXT: Record<CutCause, (spec: LithiumSpec) => string> = {
+  empty: (spec) =>
+    spec.chemistry === 'lifepo4'
+      ? `Scarica: il BMS ha staccato l'uscita dopo aver usato il ${Math.round((1 - spec.floor) * 100)}% della carica. Ricaricala.`
+      : "Scarica: la protezione ha staccato l'uscita a 3,0 V per cella.",
+  overcurrent: (spec) => `Sovracorrente: il BMS ha staccato l'uscita, oltre ${formatEngineering(spec.maxCurrent ?? 0, 'A')} per più di un secondo o in cortocircuito. Togli la causa, poi ripristinalo.`,
+  undervoltage: (spec) => `Sottotensione: il BMS ha staccato l'uscita, sotto ${formatEngineering(spec.cells * LFP_CUT_VOLTS, 'V')} ai morsetti per più di un secondo. Alleggerisci il carico, poi ripristinalo.`,
+};
+
+/** How much is left in a lithium pack, how long it lasts at this current, and the ways to charge it again or reset its BMS. */
+const BatteryNote: React.FC<{ frameRef: React.MutableRefObject<LiveFrame | null>; index: number; spec: LithiumSpec; onRecharge: () => void; onReset: () => void }> = ({ frameRef, index, spec, onRecharge, onReset }) => {
   const status = useBatteryStatus(frameRef, index);
+  const isLfp = spec.chemistry === 'lifepo4';
   return (
     <>
-      {status && (
-        <div className="ratings">
+      <div className="ratings">
         <dl>
-          <dt>Carica</dt>
+          {status && (
+            <>
+              <dt>Carica</dt>
+              <dd>
+                {chargePercent(status.charge)}%, {formatEngineering(status.charge * spec.ampHours, 'Ah')}
+              </dd>
+              <dt>Autonomia a questa corrente</dt>
+              <dd>{status.isCut ? 'staccata' : status.autonomy === null ? 'non eroga' : batteryTime(status.autonomy)}</dd>
+            </>
+          )}
+          <dt>Energia nominale</dt>
           <dd>
-            {Math.floor(status.charge * 100)}%, {formatEngineering(status.charge * ampHours, 'Ah')}
+            {formatEngineering(nominalVoltage(spec), 'V')} × {spec.ampHours} Ah = {formatEngineering(nominalEnergy(spec), 'Wh')}
           </dd>
-          <dt>Autonomia a questa corrente</dt>
-          <dd>{status.isCut ? 'scarica' : status.autonomy === null ? 'non eroga' : batteryTime(status.autonomy)}</dd>
+          {isLfp && (
+            <>
+              <dt>Energia utilizzabile</dt>
+              <dd>{formatEngineering(nominalEnergy(spec) * (1 - spec.floor), 'Wh')}</dd>
+              <dt>Corrente massima del BMS</dt>
+              <dd>{formatEngineering(spec.maxCurrent ?? 0, 'A')}</dd>
+            </>
+          )}
+          <dt>Resistenza interna</dt>
+          <dd>{formatEngineering(packResistance(spec), 'Ω')}</dd>
         </dl>
-        </div>
-      )}
-      {status?.isCut && <p className="hint fuse-alert">Scarica: la protezione ha staccato l'uscita a 3,0 V per cella.</p>}
+      </div>
+      {status?.cause && <p className="hint fuse-alert">{CUT_TEXT[status.cause](spec)}</p>}
+      {status?.isCut && status.cause !== 'empty' && <button onClick={onReset}>Ripristina il BMS</button>}
       <button onClick={onRecharge}>Ricarica</button>
       <p className="hint">
-        Cella al litio (LiPo o Li-ion): 4,2 V carica, 3,7 V a metà, 3,0 V scarica, lungo una curva tipica a 0,2C; resistenza interna di circa 50 mΩ per una cella da 1 Ah, meno per le più grandi. Stime. Con una velocità
-        della scarica accelerata la carica scorre più in fretta del resto del circuito: va bene in continua, dove il circuito cambia poco. L'Analisi precisa la considera carica.
+        {isLfp
+          ? `Cella LiFePO₄ da 3,2 V nominali: 3,35 V a riposo da carica, fra 3,2 e 3,3 V dal 90% al 20% della carica, poi cala in fretta fino a 2,5 V; ${spec.cells} celle in serie. Il BMS stacca l'uscita quando è usata la profondità di scarica scelta, oltre 1C (al massimo 200 A) per più di un secondo o subito oltre il triplo, e sotto 2,5 V per cella. Resistenza interna e curva sono stime; la carica a 3,6 V per cella non è simulata.`
+          : 'Cella al litio (LiPo o Li-ion): 4,2 V carica, 3,7 V a metà, 3,0 V scarica, lungo una curva tipica a 0,2C; resistenza interna di circa 50 mΩ per una cella da 1 Ah, meno per le più grandi. Stime.'}{' '}
+        Con una velocità della scarica accelerata la carica scorre più in fretta del resto del circuito: va bene in continua, dove il circuito cambia poco. L'Analisi precisa la considera carica.
       </p>
     </>
   );
@@ -200,6 +232,7 @@ export const PropertiesPanel: React.FC<Props> = ({ circuit, selectedIds, onChang
   const deviceIndex = single && layout ? layout.devices.findIndex((d) => d.elementId === single.id) : -1;
 
   const positive = def?.id === 'multimeter' ? 'la boccola rossa' : 'il lato +';
+  const batterySpec = single && def?.spice.kind === 'lithium' ? specOf(def.spice, single.props) : null;
 
   const update = (patch: Partial<Element>, record = true) => {
     if (!single) return;
@@ -231,8 +264,11 @@ export const PropertiesPanel: React.FC<Props> = ({ circuit, selectedIds, onChang
           const options = p.type === 'model' ? modelsOfType(circuit, p.modelType ?? 'D', library) : [];
           const chosenCard = options.find((m) => m.name === value)?.card;
           // A block takes the shape of its model: the pins are part of the kind of part
+          // A choice whose options follow this one keeps one it still offers, as a capacity with the voltage
+          const followers = (next: string) => Object.fromEntries(def.props.filter((q) => q.optionsBy?.prop === p.key).map((q) => [q.key, followingValue(q, String(single.props[q.key] ?? ''), next)]));
+          const choices = optionsOf(p, single.props);
           const chosen = (next: string, card: string | undefined): Partial<Element> => ({
-            props: { ...single.props, [p.key]: next, ...(isOpAmpModel || isRegulatorModel ? { pins: '' } : {}), ...(isBlock && card ? { pinNames: subcircuitPins(card).join(' ') } : {}) },
+            props: { ...single.props, [p.key]: next, ...followers(next), ...(isOpAmpModel || isRegulatorModel ? { pins: '' } : {}), ...(isBlock && card ? { pinNames: subcircuitPins(card).join(' ') } : {}) },
             ...(isBlock && card ? { def: blockId(subcircuitPins(card).length) } : {}),
             // A step relay of another version is another part: one contact or two
             ...(def.spice.kind === 'steprelay' && p.key === 'version' ? { def: VERSION_OPTIONS.find((o) => o.value === next)?.def ?? def.id } : {}),
@@ -261,7 +297,7 @@ export const PropertiesPanel: React.FC<Props> = ({ circuit, selectedIds, onChang
                 {p.label}
                 {p.type === 'choice' ? (
                   <select value={value} onChange={(e) => setValue(e.target.value)}>
-                    {p.options?.map((option) => (
+                    {choices?.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
@@ -338,12 +374,13 @@ export const PropertiesPanel: React.FC<Props> = ({ circuit, selectedIds, onChang
           i terminali e ricollegalo in serie.
         </p>
       )}
-      {single && def?.spice.kind === 'lithium' && deviceIndex >= 0 && (
+      {single && def?.spice.kind === 'lithium' && deviceIndex >= 0 && batterySpec && (
         <BatteryNote
           frameRef={frameRef}
           index={deviceIndex}
-          ampHours={Number(single.props[def.spice.capacityProp]) || 0}
+          spec={batterySpec}
           onRecharge={() => update({ props: { ...single.props, [def.spice.kind === 'lithium' ? def.spice.rechargeProp : 'recharge']: String(Date.now()) } })}
+          onReset={() => update({ props: { ...single.props, [def.spice.kind === 'lithium' && def.spice.resetProp ? def.spice.resetProp : 'reset']: String(Date.now()) } })}
         />
       )}
       {single && def?.spice.kind === 'fuse' && deviceIndex >= 0 && (

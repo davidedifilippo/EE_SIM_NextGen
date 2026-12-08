@@ -606,6 +606,24 @@ const lithiumExample = (): Circuit => ({
 });
 
 /**
+ * A LiFePO₄ pack of 12.8 V and 100 Ah feeds a load of 600 W at 12 V, about 54 A: 90 of its 100 Ah last about
+ * an hour and forty minutes, ten minutes of it a second. Closing S1 adds as much again, beyond the 100 A of
+ * its BMS, which opens a second later.
+ */
+const lifepo4Example = (): Circuit => ({
+  title: 'Batteria LiFePO₄ 12,8 V con BMS',
+  elements: [
+    part('b1', 'lifepo4', 0, 40, 90, 'B1', { voltage: '12.8', capacity: '100', dod: '90', pace: '600' }),
+    part('rl1', 'load', 200, 40, 90, 'RL1', { power: '600', volts: '12' }),
+    part('s1', 'switch', 360, 0, 0, 'S1'),
+    part('rl2', 'load', 400, 40, 90, 'RL2', { power: '600', volts: '12' }),
+    ground(100, 80),
+  ],
+  wires: [wire('w1', [0, 0], [200, 0], [320, 0]), wire('w2', [0, 80], [100, 80], [200, 80], [400, 80])],
+  models: [],
+});
+
+/**
  * A fuse of 2 A protects a 12 W lamp: closing S1 adds a load of 3 Ω, 4 A more, and the fuse blows in about
  * 0.3 s, taking the lamp down with it.
  */
@@ -704,6 +722,7 @@ export const EXAMPLES: Example[] = [
   { id: 'arduino_pot', title: 'Arduino: potenziometro e LED', hint: 'Sposta il cursore di P1: Arduino legge A0 e regola con il PWM la luminosità del LED su D9. I valori compaiono nel Monitor seriale', build: arduinoPot },
   { id: 'arduino_lm35', title: 'Arduino: termometro LM35', hint: 'Cambia la temperatura di U1: Arduino legge A0 e scrive i gradi nel Monitor seriale ogni mezzo secondo', build: arduinoThermometer },
   { id: 'lithium', title: 'Batteria 3S che alimenta un carico', hint: 'Il pacco da 2 Ah dà circa 1 A al carico: quasi due ore di batteria, a 10 minuti al secondo. Sopra B1 si vedono carica e tensione scendere; a vuoto la protezione stacca l\'uscita. Ricaricala dalle sue proprietà, dove si sceglie anche la velocità', build: lithiumExample },
+  { id: 'lifepo4', title: 'Batteria LiFePO₄ 12,8 V con BMS', hint: "La batteria da 100 Ah dà circa 54 A al carico da 600 W: il BMS la stacca al 10% di carica, dopo circa un'ora e quaranta, a 10 minuti al secondo. Chiudi S1: con il secondo carico si superano i 100 A del BMS, che dopo un secondo stacca l'uscita. Apri S1 e ripristinalo dalle proprietà di B1", build: lifepo4Example },
   { id: 'fuse', title: 'Fusibile che protegge da un sovraccarico', hint: 'Chiudi S1: la corrente sale da 1 A a 5 A, oltre i 2 A del fusibile. F1 diventa rosso e in circa 0,3 s si interrompe, spegnendo anche la lampada. Apri S1 e sostituiscilo dalle sue proprietà', build: fuseExample },
   { id: 'relay_spdt', title: 'Relè SPDT che scambia due lampade', hint: 'A riposo il contatto 11–12 accende LP2. Chiudi S1: la bobina tira la lamina sul contatto 14, LP2 si spegne e si accende LP1', build: relayChangeover },
   { id: 'sensors', title: 'Sensori di temperatura LM35 e TMP36', hint: 'Sposta la temperatura nelle proprietà di U1 e U2: 10 mV per grado. LM35: 0 V a 0 °C; TMP36: 0,5 V a 0 °C', build: sensors },

@@ -32,6 +32,11 @@ export interface PropDef {
   modelType?: ModelType;
   /** For type "choice". */
   options?: { value: string; label: string }[];
+  /**
+   * For type "choice": options that change with another property, as the capacities of a battery with its
+   * voltage. When that one changes to where this value is not offered, it becomes fallback, or the first.
+   */
+  optionsBy?: { prop: string; options: Record<string, { value: string; label: string }[]>; fallback: string };
   /** For type "range". */
   min?: number;
   max?: number;
@@ -144,8 +149,11 @@ export type SpiceDef =
    */
   | { kind: 'relay'; coil1: string; coil2: string; c1: string; c2: string; nc?: string; spec: RelaySpec }
   /** A solid state relay: the input from plus to minus, the triac output from out1 to out2; its version in three properties. */
-  /** A lithium pack: rechargeProp changes when it is charged again, to full. */
-  | { kind: 'lithium'; pos: string; neg: string; cellsProp: string; capacityProp: string; paceProp: string; rechargeProp: string }
+  /**
+   * A lithium pack: rechargeProp changes when it is charged again, to full. A LiFePO₄ one has its voltage in
+   * cellsProp, the depth of discharge it may use in dodProp, and resetProp changes when its BMS is reset.
+   */
+  | { kind: 'lithium'; pos: string; neg: string; cellsProp: string; capacityProp: string; paceProp: string; rechargeProp: string; chemistry?: 'lifepo4'; dodProp?: string; resetProp?: string }
   /** resetProp changes when a blown fuse is put back in: a new fuse, cold. */
   | { kind: 'fuse'; a: string; b: string; ratingProp: string; typeProp: string; resetProp: string }
   | { kind: 'ssr'; plus: string; minus: string; out1: string; out2: string; currentProp: string; typeProp: string; controlProp: string }

@@ -12,7 +12,7 @@ import { CTR_CLASSES } from '../realtime/opto';
 import { CONTROL_OPTIONS, CURRENT_OPTIONS, TYPE_OPTIONS } from '../realtime/ssr';
 import { COIL_OPTIONS, StepVersion, VERSION_OPTIONS } from '../realtime/stepRelay';
 import { FUSE_RATING_OPTIONS, FUSE_TYPE_OPTIONS } from '../realtime/fuse';
-import { CAPACITY_OPTIONS, CELL_OPTIONS, PACE_OPTIONS } from '../realtime/lithium';
+import { CAPACITY_OPTIONS, CELL_OPTIONS, DOD_OPTIONS, LFP_CAPACITY_OPTIONS, LFP_VOLTAGE_OPTIONS, PACE_OPTIONS } from '../realtime/lithium';
 
 
 /** One part for each number of pins, as terminals belong to the kind of part: half on the left, the rest on the right. */
@@ -270,6 +270,34 @@ export const DEVICES: ComponentDef[] = [
       { key: 'recharge', label: 'Ricaricata', type: 'text', default: '0', isHidden: true },
     ],
     spice: { kind: 'lithium', pos: 'pos', neg: 'neg', cellsProp: 'cells', capacityProp: 'capacity', paceProp: 'pace', rechargeProp: 'recharge' },
+  },
+  {
+    // A LiFePO₄ pack of 12.8, 25.6 or 51.2 V, with its BMS: the same model as the lithium one, with its own chemistry
+    id: 'lifepo4',
+    category: 'Sorgenti',
+    name: 'Batteria LiFePO₄',
+    tagPrefix: 'B',
+    searchTerms: 'batteria lifepo4 lfp litio ferro fosfato 12v 24v 48v 12,8 25,6 51,2 bms accumulo fotovoltaico camper ah kwh',
+    terminals: twoPin('pos', 'neg'),
+    symbol: [
+      ...leads(9),
+      { t: 'line', x1: -9, y1: -14, x2: -9, y2: 14 },
+      { t: 'line', x1: -3, y1: -7, x2: -3, y2: 7, w: 3 },
+      { t: 'line', x1: 3, y1: -14, x2: 3, y2: 14 },
+      { t: 'line', x1: 9, y1: -7, x2: 9, y2: 7, w: 3 },
+      { t: 'line', x1: -20, y1: -9, x2: -14, y2: -9, w: 1.2 },
+      { t: 'line', x1: -17, y1: -12, x2: -17, y2: -6, w: 1.2 },
+      { t: 'line', x1: 14, y1: -9, x2: 20, y2: -9, w: 1.2 },
+    ],
+    props: [
+      { key: 'voltage', label: 'Tensione nominale', type: 'choice', default: '12.8', options: LFP_VOLTAGE_OPTIONS },
+      { key: 'capacity', label: 'Capacità', type: 'choice', default: '100', options: LFP_CAPACITY_OPTIONS['12.8'], optionsBy: { prop: 'voltage', options: LFP_CAPACITY_OPTIONS, fallback: '100' } },
+      { key: 'dod', label: 'Profondità di scarica utilizzabile', type: 'choice', default: '90', options: DOD_OPTIONS },
+      { key: 'pace', label: 'Velocità della scarica', type: 'choice', default: '3600', options: PACE_OPTIONS },
+      { key: 'recharge', label: 'Ricaricata', type: 'text', default: '0', isHidden: true },
+      { key: 'reset', label: 'BMS ripristinato', type: 'text', default: '0', isHidden: true },
+    ],
+    spice: { kind: 'lithium', chemistry: 'lifepo4', pos: 'pos', neg: 'neg', cellsProp: 'voltage', capacityProp: 'capacity', paceProp: 'pace', rechargeProp: 'recharge', dodProp: 'dod', resetProp: 'reset' },
   },
   {
     id: 'vsource',
